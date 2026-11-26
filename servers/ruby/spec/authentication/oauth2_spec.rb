@@ -55,13 +55,16 @@ module AuthSpecOAuth2Security
 
   class Config < HaveAPI::Authentication::OAuth2::Config
     class << self
-      attr_accessor :authorization
-      attr_reader :client_lookups, :revocations
+      attr_accessor :authorization, :response_params, :cancel
+      attr_reader :client_lookups, :revocations, :response_calls
 
       def reset!
         @authorization = Authorization.new
         @client_lookups = []
         @revocations = []
+        @response_calls = []
+        @response_params = nil
+        @cancel = false
       end
     end
 
@@ -83,7 +86,16 @@ module AuthSpecOAuth2Security
     end
 
     def handle_get_authorize(oauth2_request:, **)
-      AuthResult.new(true, true, false, oauth2_params(oauth2_request))
+      AuthResult.new(!self.class.cancel, !self.class.cancel, self.class.cancel, oauth2_params(oauth2_request))
+    end
+
+    def handle_post_authorize(**)
+      handle_get_authorize(**)
+    end
+
+    def authorization_response_params(**args)
+      self.class.response_calls << args
+      self.class.response_params || super
     end
 
     def get_authorization_code(auth_res)
@@ -302,6 +314,56 @@ describe HaveAPI::Authentication::OAuth2 do
 
     def oauth_json
       JSON.parse(last_response.body)
+    end
+
+    def authorization_request(method = :get, **extra)
+      public_send(method, '/_auth/oauth2/authorize', {
+        response_type: 'code', client_id: 'client',
+        redirect_uri: 'https://client.example/callback', state: 'opaque-state'
+      }.merge(extra))
+    end
+
+    it 'keeps authorization responses unchanged without a cosmetic extension' do
+      authorization_request(:get, theme: 'dark', theme_return: '1')
+      expect(last_response.status).to eq(302)
+      expect(URI.decode_www_form(URI(last_response.location).query).to_h)
+        .to eq('code' => 'code', 'state' => 'opaque-state')
+    end
+
+    %i[get post].each do |method|
+      it "extends only the successful #{method} response without changing OAuth fields" do
+        AuthSpecOAuth2Security::Config.response_params = { theme: 'auto' }
+
+        authorization_request(method, theme: 'auto', theme_return: '1')
+        expect(last_response.status).to eq(302)
+        args = AuthSpecOAuth2Security::Config.response_calls.last
+        expect(args[:sinatra_params]).to include('theme_return' => '1')
+        expect(args[:oauth2_request].state).to eq('opaque-state')
+        expect(args[:auth_result].authenticated).to be(true)
+        target = URI(last_response.location)
+        expect("#{target.scheme}://#{target.host}#{target.path}").to eq('https://client.example/callback')
+        expect(URI.decode_www_form(target.query).to_h)
+          .to eq('code' => 'code', 'state' => 'opaque-state', 'theme' => 'auto')
+      end
+    end
+
+    it 'cannot replace protocol fields or reflect unsupported cosmetic values' do
+      [{ theme: 'dark', state: 'replacement' }, { code: 'replacement' },
+       { theme: ['dark'] }, { theme: '<script>' }, nil].each do |extra|
+        AuthSpecOAuth2Security::Config.response_params = extra
+        authorization_request
+        expect(URI.decode_www_form(URI(last_response.location).query).to_h)
+          .to eq('code' => 'code', 'state' => 'opaque-state')
+      end
+    end
+
+    it 'does not call the extension for cancelled authorization or an invalid redirect' do
+      authorization_request(:get, redirect_uri: 'https://foreign.example/callback')
+      expect(last_response.status).to eq(400)
+      AuthSpecOAuth2Security::Config.cancel = true
+      authorization_request
+      expect(last_response.location).not_to include('theme=')
+      expect(AuthSpecOAuth2Security::Config.response_calls).to be_empty
     end
 
     it 'requires a verifier when a stored PKCE challenge omits the method' do

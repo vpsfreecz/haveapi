@@ -58,6 +58,18 @@ module HaveAPI::Authentication
       # @return [String]
       def get_authorization_code(auth_res); end
 
+      # Optional cosmetic parameters on a successful authorization response.
+      #
+      # Called for complete GET/SSO and POST authorizations. Only a `theme` value
+      # of `light`, `dark` or `auto` is supported; other results are ignored.
+      # Implementations must require the client's explicit `theme_return=1`
+      # capability before returning a theme. OAuth fields cannot be overridden.
+      #
+      # @return [Hash] empty by default, or { theme: 'light' | 'dark' | 'auto' }
+      def authorization_response_params(sinatra_params:, oauth2_request:, auth_result:)
+        {}
+      end
+
       # Get access token, its expiration date and optionally a refresh token
       #
       # The client has used the authorization_code returned by {#get_authorization_code}

@@ -137,6 +137,89 @@ describe HaveAPI::DocumentationOAuth do
     authorization
   end
 
+  it 'exchanges an opted-in preference and returns only a cosmetic cookie after valid success' do
+    authorization = begin_login(theme: 'dark', theme_return: '1')
+    expect(authorization).to include('theme' => 'dark', 'theme_return' => '1')
+    get 'https://docs.example/api/_documentation/oauth/callback',
+        code: 'one-use-code', state: authorization.fetch('state'), theme: 'auto'
+    expect(last_response.status).to eq(303)
+    expect(last_response.location).to eq('https://docs.example/api/v1/?resource=secret#root-secret-index')
+    theme_cookie = Array(last_response.headers['set-cookie']).find { |cookie| cookie.start_with?('haveapi_docs_theme=') }
+    expect(theme_cookie).to include('haveapi_docs_theme=auto', 'path=/api/', 'max-age=120', 'secure', 'samesite=lax')
+    expect(theme_cookie).not_to include('domain=', 'httponly', 'PRIVATE', authorization.fetch('state'))
+  end
+
+  [nil, 'unknown'].each do |returned|
+    it "retains the initial preference when the provider returns #{returned.inspect}" do
+      authorization = begin_login(theme: 'dark', theme_return: '1')
+      values = { code: 'one-use-code', state: authorization.fetch('state') }
+      values[:theme] = returned if returned
+      get 'https://docs.example/api/_documentation/oauth/callback', values
+      expect(last_response.status).to eq(303)
+      expect(cookie_headers).to include('haveapi_docs_theme=dark')
+    end
+  end
+
+  it 'accepts old pending cookies and ignores response themes without the return capability' do
+    authorization = begin_login
+    expect(authorization.keys & %w[theme theme_return]).to be_empty
+    get 'https://docs.example/api/_documentation/oauth/callback',
+        code: 'one-use-code', state: authorization.fetch('state'), theme: 'dark'
+    expect(last_response.status).to eq(303)
+    expect(cookie_headers).not_to include('haveapi_docs_theme=dark')
+
+    authorization = begin_login(theme: 'light')
+    get 'https://docs.example/api/_documentation/oauth/callback',
+        code: 'one-use-code', state: authorization.fetch('state'), theme: 'dark'
+    expect(last_response.status).to eq(303)
+    expect(cookie_headers).to include('haveapi_docs_theme=light')
+  end
+
+  it 'keeps return capability independent from the optional initial theme and retry appearance' do
+    authorization = begin_login(theme_return: '1')
+    expect(authorization).to include('theme_return' => '1')
+    expect(authorization).not_to have_key('theme')
+    get 'https://docs.example/api/_documentation/oauth/callback',
+        code: 'one-use-code', state: authorization.fetch('state'), theme: 'dark'
+    expect(last_response.status).to eq(303)
+    expect(cookie_headers).to include('haveapi_docs_theme=dark')
+
+    authorization = begin_login(theme: 'light')
+    get 'https://docs.example/api/_documentation/oauth/callback', error: 'access_denied', state: authorization.fetch('state')
+    expect(last_response.body).to include('theme=light')
+    expect(last_response.body).not_to include('theme_return=')
+  end
+
+  it 'styles cancelled sign-in and retains validated return fields and initial theme for retry' do
+    authorization = begin_login(theme: 'dark', theme_return: '1')
+    get 'https://docs.example/api/_documentation/oauth/callback',
+        error: 'access_denied', state: authorization.fetch('state'), theme: 'light'
+    expect(last_response.status).to eq(400)
+    expect(last_response.body).to include('data-docs-theme="dark"', '/css/documentation.css', '/js/documentation.js')
+    retry_url = CGI.unescapeHTML(last_response.body[%r{href="(https://docs.example/api/_documentation/oauth/login[^"]*)"}, 1])
+    expect(URI.decode_www_form(URI(retry_url).query).to_h)
+      .to include('theme' => 'dark', 'theme_return' => '1', 'resource' => 'secret', 'fragment' => 'root-secret-index')
+    expect(cookie_headers).not_to include('haveapi_docs_theme=light')
+    expect(transport).not_to have_received(:post)
+  end
+
+  it 'does not accept callback themes on state or exchange failure and keeps strict duplicate handling' do
+    ['state=invalid&theme=light', 'theme=light&theme=dark', 'theme[]=light'].each do |query|
+      authorization = begin_login(theme: 'dark', theme_return: '1')
+      state = query.start_with?('state=') ? '' : "&state=#{authorization.fetch('state')}"
+      get "https://docs.example/api/_documentation/oauth/callback?code=one-use-code#{state}&#{query}"
+      expect(last_response.status).to eq(400)
+      expect(cookie_headers).not_to include('haveapi_docs_theme=light')
+    end
+    expect(transport).not_to have_received(:post)
+    authorization = begin_login(theme: 'dark', theme_return: '1')
+    allow(transport).to receive(:post).and_raise(described_class::Failure)
+    get 'https://docs.example/api/_documentation/oauth/callback',
+        code: 'one-use-code', state: authorization.fetch('state'), theme: 'light'
+    expect(last_response.status).to eq(400)
+    expect(cookie_headers).to include('haveapi_docs_theme=dark')
+  end
+
   it 'localizes failed browser sign-in without saving a detected language or leaking the thread locale' do
     previous = ::I18n.locale
     get 'https://docs.example/api/_documentation/oauth/callback', {}, 'HTTP_ACCEPT_LANGUAGE' => 'cs-CZ'
@@ -336,6 +419,19 @@ describe HaveAPI::DocumentationOAuth do
                                                      'client_id' => 'docs-client', 'client_secret' => oauth_options[:client_secret],
                                                      'token' => 'PRIVATE_ACCESS_TOKEN', 'token_type_hint' => 'access_token',
                                                      'end_shared_session' => '1')
+    end
+
+    it 'carries the current preference only through a protected switch-user restart' do
+      sign_in
+      csrf = session_csrf
+      expect(last_response.body).to include('data-documentation-theme')
+      post 'https://docs.example/api/_documentation/oauth/logout', { csrf:, switch_user: '1', theme: 'auto' },
+           'HTTP_ORIGIN' => 'https://docs.example'
+      expect(last_response.status).to eq(303)
+      expect(last_response.location).to eq('https://docs.example/api/_documentation/oauth/login?version=1&theme=auto&theme_return=1')
+      get last_response.location
+      expect(URI.decode_www_form(URI(last_response.location).query).to_h)
+        .to include('theme' => 'auto', 'theme_return' => '1')
     end
   end
 

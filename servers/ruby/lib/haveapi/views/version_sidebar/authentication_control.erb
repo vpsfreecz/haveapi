@@ -8,6 +8,7 @@
         <form method="post" action="<%= escape_html(controls[:logout_url]) %>">
           <input type="hidden" name="csrf" value="<%= escape_html(controls[:csrf_token]) %>">
           <input type="hidden" name="switch_user" value="1">
+          <input type="hidden" name="theme" value="auto" data-documentation-theme>
           <button type="submit"><%= escape_html(documentation_t('labels.switch_user')) %></button>
         </form>
       <% end %>

@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="<%= escape_html(documentation_locale) %>">
+<html lang="<%= escape_html(documentation_locale) %>"<% if @documentation_initial_theme %> data-docs-initial-theme="<%= escape_html(@documentation_initial_theme) %>"<% if @documentation_initial_theme != 'auto' %> data-docs-theme="<%= escape_html(@documentation_initial_theme) %>"<% end %><% end %>>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title><%= escape_html(documentation_document_title) %></title>
   <% if @documentation_ui %>
-  <script src="<%= escape_html("#{url('/js/documentation.js', false)}?v=#{HaveAPI::DocumentationHelpers::ASSET_DIGESTS.fetch('js/documentation.js')}") %>" data-highlighter-url="<%= escape_html(url('/js/highlighter.js', false)) %>"></script>
+  <script src="<%= escape_html("#{url('/js/documentation.js', false)}?v=#{HaveAPI::DocumentationHelpers::ASSET_DIGESTS.fetch('js/documentation.js')}") %>" data-highlighter-url="<%= escape_html(url('/js/highlighter.js', false)) %>" data-theme-cookie-path="<%= escape_html(root.end_with?('/') ? root : "#{root}/") %>"></script>
   <link rel="stylesheet" href="<%= escape_html("#{url('/css/documentation.css', false)}?v=#{HaveAPI::DocumentationHelpers::ASSET_DIGESTS.fetch('css/documentation.css')}") %>">
   <% else %>
 

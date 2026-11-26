@@ -19,6 +19,8 @@ module HaveAPI
     COOKIE_LIMIT = 3800
     RESPONSE_LIMIT = 16_384
     PENDING_LIFETIME = 600
+    THEMES = %w[light dark auto].freeze
+    THEME_COOKIE = 'haveapi_docs_theme'.freeze
     FIELDS = %i[client_id client_secret redirect_uri session_secret scope session_lifetime
                 switch_user switch_user_revoke_params].freeze
 
@@ -175,20 +177,29 @@ module HaveAPI
     def login(handler)
       protect_response(handler)
       require_origin(handler)
-      destination = return_location(strict_query(handler, %w[version page resource fragment]))
+      values = strict_query(handler, %w[version page resource fragment theme theme_return])
+      destination = return_location(values.except('theme', 'theme_return'))
+      theme = theme_value(values['theme'])
+      return_theme = values['theme_return'] == '1'
       expiry = Time.now.to_f + PENDING_LIFETIME
       state = SecureRandom.urlsafe_base64(32)
       verifier = SecureRandom.urlsafe_base64(48)
-      write_cookie(handler, 'pending', { 'state' => state, 'verifier' => verifier, 'return' => destination, 'expires' => expiry })
+      pending = { 'state' => state, 'verifier' => verifier, 'return' => destination, 'expires' => expiry }
+      pending['theme'] = theme if theme
+      pending['theme_return'] = true if return_theme
+      clear_theme_cookie(handler)
+      write_cookie(handler, 'pending', pending)
       query = URI.decode_www_form(@endpoints.fetch(:authorize).query.to_s)
       query += { client_id: @client_id, response_type: 'code', redirect_uri: @redirect_uri.to_s,
                  scope: @scope.join(' '), state:, code_challenge_method: 'S256',
                  code_challenge: Base64.urlsafe_encode64(Digest::SHA256.digest(verifier), padding: false) }.to_a
+      query << ['theme', theme] if theme
+      query << %w[theme_return 1] if pending['theme_return']
       target = @endpoints.fetch(:authorize).dup
       target.query = URI.encode_www_form(query)
       handler.redirect(target.to_s, 302)
     rescue Failure, Invalid
-      failure_page(handler)
+      failure_page(handler, theme:, destination:, return_theme:)
     end
 
     def callback(handler)
@@ -196,7 +207,7 @@ module HaveAPI
       require_origin(handler)
       pending = read_cookie(handler, 'pending')
       clear_cookie(handler, 'pending')
-      values = strict_query(handler, %w[code state error error_description error_uri])
+      values = strict_query(handler, %w[code state error error_description error_uri theme])
       unless pending && !values.has_key?('error') && nonce?(values['state']) &&
              secure_equal?(values['state'], pending['state']) && token?(values['code'])
         raise Failure, 'Documentation sign-in failed'
@@ -216,9 +227,12 @@ module HaveAPI
       expiry = Time.now.to_f + [duration, @lifetime].min
       write_cookie(handler, 'session', { 'token' => data.fetch('access_token'), 'expires' => expiry,
                                          'csrf' => SecureRandom.urlsafe_base64(32) })
+      theme = (theme_value(values['theme']) if pending['theme_return']) || pending['theme']
+      write_theme_cookie(handler, theme)
       handler.redirect(destination_url(return_location(pending.fetch('return'))), 303)
     rescue Failure, Invalid, JSON::ParserError, ArgumentError, TypeError
-      failure_page(handler)
+      failure_page(handler, theme: pending && pending['theme'], destination: pending && pending['return'],
+                            return_theme: pending && pending['theme_return'])
     end
 
     def logout(handler)
@@ -230,6 +244,7 @@ module HaveAPI
       unless handler.request.env['HTTP_ORIGIN'] == @origin && session && nonce?(csrf) && secure_equal?(csrf, session['csrf'])
         handler.halt(403, handler.documentation_t('oauth.sign_out_invalid'))
       end
+      theme = switch_user ? theme_value(handler.params['theme']) : nil
       clear_cookie(handler, 'session')
       clear_cookie(handler, 'pending')
       parameters = credentials.merge('token' => session.fetch('token'), 'token_type_hint' => 'access_token')
@@ -237,17 +252,37 @@ module HaveAPI
       begin
         @transport.post(@endpoints.fetch(:revoke), parameters)
       rescue Failure
+        body = error_page(handler, message: handler.documentation_t('oauth.sign_out_incomplete'),
+                                   label: handler.documentation_t('oauth.return'),
+                                   link: destination_url('version' => @server.default_version.to_s), theme:)
         handler.halt(502, { 'content-type' => 'text/html; charset=utf-8' },
-                     "<p>#{CGI.escapeHTML(handler.documentation_t('oauth.sign_out_incomplete'))}</p>" \
-                     "<p><a href=\"#{CGI.escapeHTML(destination_url('version' => @server.default_version.to_s))}\">#{CGI.escapeHTML(handler.documentation_t('oauth.return'))}</a></p>")
+                     body)
       end
       if switch_user
-        handler.redirect("#{@origin}#{@routes.fetch('login')}?#{URI.encode_www_form(version: @server.default_version.to_s)}", 303)
+        query = { version: @server.default_version.to_s }
+        query.merge!(theme:, theme_return: '1') if theme
+        handler.redirect("#{@origin}#{@routes.fetch('login')}?#{URI.encode_www_form(query)}", 303)
       end
       handler.redirect(destination_url('version' => @server.default_version.to_s), 303)
     end
 
     private
+
+    def theme_value(value)
+      value if THEMES.include?(value)
+    end
+
+    def clear_theme_cookie(handler)
+      handler.response.set_cookie(THEME_COOKIE, value: '', path: @path, secure: true,
+                                                same_site: :lax, max_age: 0)
+    end
+
+    def write_theme_cookie(handler, theme)
+      return unless theme_value(theme)
+
+      handler.response.set_cookie(THEME_COOKIE, value: theme, path: @path, secure: true,
+                                                same_site: :lax, max_age: 120)
+    end
 
     def scalar(value, limit)
       unless value.is_a?(String) && value.bytesize.between?(1, limit) && value.valid_encoding? && !value.match?(/[\x00-\x1f\x7f]/)
@@ -377,13 +412,17 @@ module HaveAPI
 
       payload = @encryptor.decrypt_and_verify(raw, purpose: @purposes.fetch(kind))
       expected = kind == 'pending' ? %w[state verifier return expires] : %w[token expires csrf]
-      unless payload.is_a?(Hash) && payload.keys.sort == expected.sort &&
+      optional = kind == 'pending' ? %w[theme theme_return] : []
+      unless payload.is_a?(Hash) && (expected - payload.keys).empty? &&
+             (payload.keys - expected - optional).empty? &&
              payload['expires'].is_a?(Numeric) && payload['expires'].finite? && payload['expires'] > Time.now.to_f
         raise Failure, 'Invalid documentation session'
       end
 
       valid = if kind == 'pending'
-                nonce?(payload['state']) && nonce?(payload['verifier']) && return_location(payload['return'])
+                nonce?(payload['state']) && nonce?(payload['verifier']) && return_location(payload['return']) &&
+                  (!payload.has_key?('theme') || theme_value(payload['theme'])) &&
+                  (!payload.has_key?('theme_return') || [true, false].include?(payload['theme_return']))
               else
                 token?(payload['token']) && nonce?(payload['csrf'])
               end
@@ -401,11 +440,26 @@ module HaveAPI
                                                       httponly: true, same_site: :lax, expires: Time.at(0), max_age: 0)
     end
 
-    def failure_page(handler)
+    def failure_page(handler, theme: nil, destination: nil, return_theme: false)
       protect_response(handler)
+      clear_theme_cookie(handler)
+      theme = theme_value(theme)
+      write_theme_cookie(handler, theme)
       link = "#{@origin}#{@routes.fetch('login')}"
-      handler.halt(400, { 'content-type' => 'text/html; charset=utf-8' },
-                   "<p>#{CGI.escapeHTML(handler.documentation_t('oauth.sign_in_failed'))} <a href=\"#{CGI.escapeHTML(link)}\">#{CGI.escapeHTML(handler.documentation_t('oauth.try_again'))}</a>.</p>")
+      query = destination ? return_location(destination) : {}
+      query = query.merge('theme' => theme) if theme
+      query = query.merge('theme_return' => '1') if return_theme
+      link += "?#{URI.encode_www_form(query)}" unless query.empty?
+      body = error_page(handler, message: handler.documentation_t('oauth.sign_in_failed'),
+                                 label: handler.documentation_t('oauth.try_again'), link:, theme:)
+      handler.halt(400, { 'content-type' => 'text/html; charset=utf-8' }, body)
+    end
+
+    def error_page(handler, message:, label:, link:, theme:)
+      handler.instance_variable_set(:@documentation_ui, true)
+      handler.instance_variable_set(:@documentation_initial_theme, theme)
+      handler.erb(:documentation_oauth_error, layout: :main_layout,
+                                              locals: { message:, label:, retry_url: link })
     end
   end
 end

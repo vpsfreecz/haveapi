@@ -197,6 +197,7 @@ module HaveAPI::Authentication
                 req.unsupported_response_type!
               end
 
+              add_authorization_response_params(handler, req, res, auth_res)
               res.approve!
             end
           else
@@ -223,6 +224,7 @@ module HaveAPI::Authentication
                 req.unsupported_response_type!
               end
 
+              add_authorization_response_params(handler, req, res, auth_res)
               res.approve!
             end
           end
@@ -347,6 +349,29 @@ module HaveAPI::Authentication
       end
 
       private
+
+      # Extend this response only. Rack::OAuth2 still owns the code, state,
+      # response mode and verified redirect URI.
+      module ThemeResponse
+        attr_accessor :authorization_theme
+
+        def protocol_params
+          super.merge(theme: authorization_theme)
+        end
+      end
+
+      def add_authorization_response_params(handler, request, response, auth_result)
+        extra = config.authorization_response_params(
+          sinatra_params: handler.params, oauth2_request: request, auth_result:
+        )
+        return unless extra.is_a?(Hash) && [[:theme], ['theme']].include?(extra.keys)
+
+        theme = extra[:theme] || extra['theme']
+        return unless %w[light dark auto].include?(theme)
+
+        response.extend(ThemeResponse)
+        response.authorization_theme = theme
+      end
 
       def scalar_params?(params, names)
         names.all? do |name|

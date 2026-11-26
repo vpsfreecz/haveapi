@@ -101,6 +101,27 @@ Successful callbacks redirect promptly to a clean documentation URL.
 Failed, cancelled and replayed callbacks consume pending state and preserve an
 existing authenticated documentation session.
 
+Browser sign-in carries the documentation's Light, Dark or Automatic preference
+to providers that support [theme exchange](oauth-theme.md). A choice made during
+sign-in returns after successful state validation and token exchange. Automatic
+remains automatic. Older providers leave the initiating preference in place.
+Cancellation, invalid callbacks and failed exchanges retain the initiating
+preference on the error page and its retry link. Retry retains only the existing
+validated documentation destination, never an arbitrary return URL.
+
+The documentation uses a short-lived, host-only `haveapi_docs_theme` cookie to
+carry this appearance preference to the first page render. It is Secure, SameSite=Lax
+and scoped to the API mount. The head script merges only the theme into the
+existing preferences and clears the cookie. Tokens, credentials and OAuth state
+never enter it or local storage. If local storage is denied, the returned theme
+still applies to the current page. Authentication cookies remain required for
+sign-in.
+
+New pending cookies retain optional theme and return-capability fields. Pending
+cookies from older documentation code remain valid. Rolling back may reject an
+in-flight new pending cookie; starting sign-in again recovers. Authenticated
+cookie contents and purposes are unchanged.
+
 Authenticated cookies contain only the access token, expiry and logout CSRF
 nonce. ActiveSupport MessageEncryptor protects them with AES-256-GCM and JSON;
 separate purposes bind pending and authenticated cookies to the client, callback
@@ -174,6 +195,11 @@ Switching can request provider-specific SSO behavior through the configured
 revoke parameters; HaveAPI does not interpret them or guarantee whole-account
 sign-out. Ordinary Sign out still revokes only the documentation token without
 those parameters.
+
+With JavaScript, Switch user carries the current documentation theme to the new
+sign-in. Sign-in, retry and revocation-error responses use the documentation's
+normal appearance. Ordinary Sign out retains its existing destination and
+revocation scope.
 
 To disable this feature, remove its optional configuration before starting older
 documentation code. In particular, remove `switch_user_revoke_params` before

@@ -157,6 +157,14 @@ available fallback.
 Storage failures leave the controls usable for the current page. Without
 JavaScript, native disclosure panels keep the examples readable.
 
+Sign-in carries the selected theme to a compatible OAuth provider. A choice
+made on the sign-in page follows the reader back after successful sign-in;
+Automatic still follows the operating system. Cancellation and failed sign-in
+keep the initiating choice for retry. Switch user starts its new sign-in with
+the current choice. Theme exchange does not change the selected programming
+language, client or example detail. See the [OAuth setup guide](documentation-oauth.md)
+for the cookie and mixed-version behavior.
+
 ## Extending documentation
 
 Client renderers declare `language`, `language_label` and optional `variant`

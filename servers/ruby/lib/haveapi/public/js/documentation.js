@@ -47,6 +47,34 @@
     catch (error) { return preferences(null); }
   }
 
+  function themePreference(value) {
+    return ['auto', 'light', 'dark'].indexOf(value) >= 0 ? value : null;
+  }
+
+  function themeHandoff(state, doc, script, href, storage) {
+    var theme = doc.documentElement.getAttribute && themePreference(doc.documentElement.getAttribute('data-docs-initial-theme'));
+    try {
+      var cookies = String(doc.cookie || '').split(';');
+      var entry = cookies.find(function (cookie) { return cookie.trim().indexOf('haveapi_docs_theme=') === 0; });
+      if (!theme && entry) theme = themePreference(decodeURIComponent(entry.trim().slice('haveapi_docs_theme='.length)));
+      if (entry && script && script.src) {
+        var source = new URL(script.src, href);
+        var cookiePath = script.getAttribute && script.getAttribute('data-theme-cookie-path');
+        if (source.origin === new URL(href).origin && typeof cookiePath === 'string'
+          && /^\/(?:[^;\s\x00-\x1f\x7f]*\/)?$/.test(cookiePath)) {
+          doc.cookie = 'haveapi_docs_theme=; Path=' + cookiePath
+            + '; Max-Age=0; SameSite=Lax' + (source.protocol === 'https:' ? '; Secure' : '');
+        }
+      }
+    } catch (error) { /* Optional cookies cannot block the documentation. */ }
+    if (theme) {
+      state.theme = theme;
+      try { storage().setItem(storageKey, JSON.stringify(state)); }
+      catch (error) { /* Retain the returned preference in memory. */ }
+    }
+    return state;
+  }
+
   function clientChoice(state, clients) {
     if (!clients.length) return null;
     var group = clients.filter(function (client) { return client.language === state.language; });
@@ -231,7 +259,7 @@
     return key && typeof anchors[key] === 'string' ? anchors[key] : null;
   }
 
-  function loginTarget(href, currentHref, fragment) {
+  function loginTarget(href, currentHref, fragment, theme) {
     var url;
     var current;
     try { current = new URL(currentHref); url = new URL(href, current); }
@@ -240,6 +268,10 @@
     var anchor = fragment.replace(/^#/, '');
     url.searchParams.delete('fragment');
     if (/^[A-Za-z0-9_.-]{1,256}$/.test(anchor)) url.searchParams.set('fragment', anchor);
+    if (themePreference(theme)) {
+      url.searchParams.set('theme', theme);
+      url.searchParams.set('theme_return', '1');
+    }
     return url.href;
   }
 
@@ -551,7 +583,7 @@
     module.exports = { setDocumentationMessages: setDocumentationMessages, documentationLanguageURL: documentationLanguageURL, documentationMessage: documentationMessage, preferences: preferences, readPreferences: readPreferences, clientChoice: clientChoice,
       detailLevels: detailLevels, effectiveDetail: effectiveDetail, exampleDetail: exampleDetail, copyText: copyText,
       exampleCopyControls: exampleCopyControls, disclosureMenus: disclosureMenus,
-      legacyTarget: legacyTarget, loginTarget: loginTarget,
+      legacyTarget: legacyTarget, loginTarget: loginTarget, themeHandoff: themeHandoff,
       highlighterTarget: highlighterTarget,
       activeSection: activeSection, navigationTargets: navigationTargets, referenceNavigation: referenceNavigation, searchShortcut: searchShortcut,
       searchConfiguration: searchConfiguration, validateSearchIndex: validateSearchIndex, searchMatcher: searchMatcher,
@@ -568,6 +600,7 @@
   var state;
   try { state = readPreferences(window.localStorage); }
   catch (error) { state = preferences(null); }
+  state = themeHandoff(state, document, script, window.location.href, function () { return window.localStorage; });
   var colorScheme = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
   function applyTheme() {
@@ -852,11 +885,15 @@
     });
     all('a[data-documentation-login]').forEach(function (link) {
       var prepareLogin = function () {
-        var target = loginTarget(link.href, window.location.href, window.location.hash);
+        var target = loginTarget(link.href, window.location.href, window.location.hash, state.theme);
         if (target) link.href = target;
       };
       link.addEventListener('click', prepareLogin);
       link.addEventListener('auxclick', prepareLogin);
+    });
+    all('form').forEach(function (form) {
+      var theme = form.querySelector('[data-documentation-theme]');
+      if (theme) form.addEventListener('submit', function () { theme.value = state.theme; });
     });
     var searches = [];
     var shortcutFocus = false;

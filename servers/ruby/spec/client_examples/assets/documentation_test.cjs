@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const filename = path.resolve(__dirname, '../../../lib/haveapi/public/js/documentation.js');
 const stylesheet = fs.readFileSync(path.resolve(__dirname, '../../../lib/haveapi/public/css/documentation.css'), 'utf8');
 const { setDocumentationMessages, documentationLanguageURL, documentationMessage, preferences, readPreferences, clientChoice, detailLevels, effectiveDetail, exampleDetail, copyText, exampleCopyControls,
-  disclosureMenus, legacyTarget, loginTarget, highlighterTarget, activeSection, navigationTargets, referenceNavigation, searchShortcut,
+  disclosureMenus, legacyTarget, loginTarget, themeHandoff, highlighterTarget, activeSection, navigationTargets, referenceNavigation, searchShortcut,
   searchConfiguration, validateSearchIndex, searchMatcher, searchResultURL, renderSearchResult, searchIndexLoader } = require(filename);
 const catalogs = JSON.parse(require('node:child_process').execFileSync('ruby', ['-ryaml', '-rjson', '-e',
   'print JSON.generate(YAML.load_file(ARGV[0]).transform_values { |v| v.fetch("haveapi").fetch("documentation").fetch("browser") })',
@@ -53,6 +53,28 @@ assert.equal(preferences({ theme: 'invalid' }).theme, 'auto');
 assert.equal(readPreferences({ getItem() { throw new Error('storage denied'); } }).theme, 'auto');
 assert.equal(readPreferences({ getItem: () => '{broken json' }).detail, 'simple');
 const saved = preferences({ theme: 'dark', language: 'python', clients: { python: 'python-async' }, detail: 'thorough' });
+const handoffWrites = [];
+const handoffDoc = { cookie: 'unrelated=1; haveapi_docs_theme=auto', documentElement: { getAttribute: () => null } };
+const handoffState = themeHandoff(preferences(saved), handoffDoc,
+  { src: 'https://docs.example/js/documentation.js?v=digest', getAttribute: () => '/api/' }, 'https://docs.example/api/v1/',
+  () => ({ setItem: (key, value) => handoffWrites.push({ key, value }) }));
+assert.equal(handoffState.theme, 'auto', 'return imports preference mode, not effective scheme');
+assert.equal(handoffState.language, 'python');
+assert.equal(handoffState.clients.python, 'python-async');
+assert.equal(handoffState.detail, 'thorough');
+assert.equal(JSON.parse(handoffWrites[0].value).theme, 'auto');
+assert.equal(handoffDoc.cookie, 'haveapi_docs_theme=; Path=/api/; Max-Age=0; SameSite=Lax; Secure');
+assert.equal(themeHandoff(preferences(saved),
+  { cookie: 'haveapi_docs_theme=light', documentElement: { getAttribute: () => null } },
+  { src: 'https://docs.example/api/js/documentation.js' }, 'https://docs.example/api/v1/',
+  () => { throw new Error('storage denied'); }).theme, 'light', 'denied storage retains the returned mode in memory');
+assert.equal(themeHandoff(preferences(saved),
+  { cookie: 'haveapi_docs_theme=unknown', documentElement: { getAttribute: () => null } }, null,
+  'https://docs.example/api/v1/', () => { throw new Error('no write expected'); }).theme, 'dark');
+assert.equal(themeHandoff(preferences(saved),
+  { cookie: 'haveapi_docs_theme=light', documentElement: { getAttribute: () => 'dark' } }, null,
+  'https://docs.example/api/v1/', () => { throw new Error('storage denied'); }).theme, 'dark',
+  'an error page retains its server-validated initiating mode');
 assert.equal(clientChoice(saved, clients).id, 'python-async');
 assert.equal(clientChoice(saved, clients.slice(0, 2)).id, 'python-sync');
 assert.equal(saved.clients.python, 'python-async', 'temporary unavailability must retain the saved client');
@@ -160,6 +182,11 @@ assert.equal(legacyTarget('#not-visible', anchors), null);
 const current = 'https://docs.example/api/v7.0/?resource=vps#root-vps-show';
 const login = '/api/_documentation/oauth/login?version=7.0&page=resource&resource=vps';
 const withFragment = new URL(loginTarget(login, current, '#root-vps-show'));
+const themedLogin = new URL(loginTarget(login, current, '#root-vps-show', 'auto'));
+assert.equal(themedLogin.searchParams.get('theme'), 'auto');
+assert.equal(themedLogin.searchParams.get('theme_return'), '1');
+assert.equal(themedLogin.searchParams.get('fragment'), 'root-vps-show');
+assert.equal(new URL(loginTarget(login, current, '', 'invalid')).searchParams.has('theme'), false);
 assert.equal(withFragment.origin, 'https://docs.example');
 assert.equal(withFragment.searchParams.get('version'), '7.0');
 assert.equal(withFragment.searchParams.get('page'), 'resource');
@@ -389,6 +416,26 @@ assert.equal(themed.attributes['data-docs-theme'], 'light', 'explicit choice sur
 const blockedTheme = browserFixture('missing', true);
 blockedTheme.themeButtons[2].listeners.click();
 assert.equal(blockedTheme.attributes['data-docs-theme'], 'dark', 'native theme buttons work when storage is blocked');
+const loginListeners = {};
+const loginLink = { href: login, addEventListener(name, listener) { loginListeners[name] = listener; } };
+const switchTheme = { value: 'auto' };
+const switchListeners = {};
+const switchForm = {
+  querySelector: selector => selector === '[data-documentation-theme]' ? switchTheme : null,
+  addEventListener(name, listener) { switchListeners[name] = listener; }
+};
+const loginFixture = browserFixture('missing', true, {
+  matches: { 'a[data-documentation-login]': [loginLink], form: [switchForm] }, metadata: [], saved: {}
+});
+loginFixture.themeButtons[2].listeners.click();
+loginListeners.click();
+assert.equal(new URL(loginLink.href).searchParams.get('theme'), 'dark', 'sign-in uses current in-memory theme');
+assert.equal(new URL(loginLink.href).searchParams.get('theme_return'), '1');
+loginFixture.themeButtons[0].listeners.click();
+loginListeners.auxclick();
+assert.equal(new URL(loginLink.href).searchParams.get('theme'), 'auto', 'new-tab sign-in preserves automatic mode');
+switchListeners.submit();
+assert.equal(switchTheme.value, 'auto', 'native protected switch form reads the current preference at submission');
 const menuTheme = browserFixture('missing', false, { matches: {}, saved: { theme: 'light' }, menu: settingsMenu });
 settingsMenu.open = true;
 menuTheme.themeButtons[2].listeners.click();

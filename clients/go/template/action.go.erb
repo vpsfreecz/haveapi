@@ -205,7 +205,7 @@ type <%= action.output.go_type %> struct {
 }
 <% end -%>
 
-<% if action.blocking? -%>
+<% if action.metadata.has_global_output? -%>
 // <%= action.metadata.global.output.go_type %> is a type for global output metadata parameters
 type <%= action.metadata.global.output.go_type %> struct {
 <% action.metadata.global.output.parameters.each do |p| -%>
@@ -223,7 +223,7 @@ type <%= action.go_response_type %> struct {
 	// Action output encapsulated within a namespace
 	Response *struct {
 		<%= action.output.go_namespace %> *<%= action.output.go_type %> <%= go_json_tag(action.output.namespace) %>
-<% if action.blocking? -%>
+<% if action.metadata.has_global_output? -%>
 		// Global output metadata
 		Meta *<%= action.metadata.global.output.go_type %> <%= go_json_tag(action.resource.api_version.metadata_namespace) %>
 <% end -%>
@@ -235,7 +235,7 @@ type <%= action.go_response_type %> struct {
 	// Action output encapsulated within a namespace
 	Response *struct {
 		<%= action.output.go_namespace %> []*<%= action.output.go_type %> <%= go_json_tag(action.output.namespace) %>
-<% if action.blocking? -%>
+<% if action.metadata.has_global_output? -%>
 		// Global output metadata
 		Meta *<%= action.metadata.global.output.go_type %> <%= go_json_tag(action.resource.api_version.metadata_namespace) %>
 <% end -%>
@@ -244,7 +244,7 @@ type <%= action.go_response_type %> struct {
 	// Action output without the namespace
 	Output []*<%= action.output.go_type %>
 <% end -%>
-<% elsif action.blocking? -%>
+<% elsif action.metadata.has_global_output? -%>
 	// Action output encapsulated within a namespace
 	Response *struct {
 		// Global output metadata

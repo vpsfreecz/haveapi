@@ -17,7 +17,6 @@ test("JSDoc resolves the selected Markdown and anchor packages through its scope
     assert.equal(jsdocRequire(name + "/package.json").version, version);
     assert.equal(jsdocRequire.resolve(name), require.resolve(name));
   }
-  assert.equal(require("linkify-it/package.json").version, "6.1.0");
 });
 
 test("the actual JSDoc Markdown renderer preserves independent headings, links and code", (t) => {

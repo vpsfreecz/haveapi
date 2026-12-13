@@ -1,5 +1,5 @@
 module HaveAPI
   module TypeScriptClient
-    VERSION = '0.32.0'.freeze
+    VERSION = '0.33.0'.freeze
   end
 end

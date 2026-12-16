@@ -85,19 +85,23 @@ repository root unless explicitly stated otherwise.
   local update, set `CONFCTL_FLAKE` to the immutable package reference in
   `.github/workflows/update-nixpkgs.yml`, then run `./utils/update-nixpkgs.sh`
   and review its generated commit.
-  The helper uses confctl's forward-only guard; a rejection or unavailable
-  ancestry evidence stops the update. It requires Python 3.11 or newer with
-  `tomllib`, reads Ruff's version from the newly locked host Nixpkgs, and updates
-  the exact Python development pin before running `nix flake check`. It requires
-  both `flake.lock` and `clients/python/pyproject.toml` to be clean and an empty
-  staging area; only the checked lock/pin pair enters its generated commit.
+  If the proposed revision is an ancestor of the current pin and the guard finds
+  no other failure, the helper keeps the current lock and produces no commit.
+  Divergence, other guard failures and unavailable ancestry evidence stop the
+  update. The helper requires Python 3.11 or newer with `tomllib`, reads Ruff's
+  version from the newly locked host Nixpkgs, and updates the exact Python
+  development pin before running `nix flake check`. Start from a clean tracked
+  checkout and index. The generated commit contains only the checked
+  `flake.lock` and `clients/python/pyproject.toml`.
   Before staging, it enters the newly locked `client-python` shell, runs
   `uv sync`, and checks Python formatting and lint with `run_ruff.py`.
   Failure stops the update before staging or committing. The updater does not
   reformat source or track the local `uv.lock`. The workflow saves the original
-  lock outside the checkout and checks the final lock again before its ordinary
-  non-force push. If the target branch advances, rerun from its new baseline;
-  do not rebase an old generated lock update. The commit subject must be
+  lock outside the checkout. Before its ordinary non-force push, the workflow
+  runs a strict guard comparison between the original lock and the committed
+  result. The comparison rejects a final lock that points to an earlier revision.
+  If the target branch advances, rerun from its new baseline; do not rebase an
+  old generated lock update. The commit subject must be
   `flake: nixpkgs <oldrev11> -> <newrev11>`.
   The workflow saves confctl's Git mirrors in `~/.cache/confctl` even when an
   update is rejected. Every update checks ancestry, whether the cache was

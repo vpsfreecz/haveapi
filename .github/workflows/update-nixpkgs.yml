@@ -28,7 +28,7 @@ jobs:
           ref: ${{ github.ref_name }}
 
       - name: Install Nix
-        uses: cachix/install-nix-action@31.11.3
+        uses: cachix/install-nix-action@v32.1.1
 
       - name: Install jq
         shell: bash

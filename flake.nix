@@ -16,15 +16,17 @@
       checks = forAllSystems (system:
         let
           pkgs = import nixpkgs { inherit system; };
+          prettier = pkgs.callPackage ./utils/prettier.nix { };
         in
         {
           python-ruff-parity = import ./utils/check-ruff.nix { inherit pkgs; };
-          prettier-parity = import ./utils/check-prettier.nix { inherit pkgs; };
+          prettier-parity = import ./utils/check-prettier.nix { inherit pkgs prettier; };
         });
 
       devShells = forAllSystems (system:
         let
           pkgs = import nixpkgs { inherit system; };
+          prettier = pkgs.callPackage ./utils/prettier.nix { };
 
           promptHook = label: ''
             export HAVEAPI_DEV_SHELL="${label}"
@@ -156,7 +158,7 @@
 
             packages = [
               pkgs.nodejs
-              pkgs.prettier
+              prettier
             ];
 
             shellHook = ''

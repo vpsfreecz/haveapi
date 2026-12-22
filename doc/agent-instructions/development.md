@@ -69,8 +69,11 @@ repository root unless explicitly stated otherwise.
   and the TypeScript generator use the packaged
   `clients/typescript/lib/haveapi/typescript_client/prettier.json` configuration.
   `nix build .#checks.x86_64-linux.prettier-parity` verifies the Nix executable,
-  exact npm pin and generator version together; select the host system's check
-  on other architectures. Prettier is required for offline TypeScript generation,
+  exact npm pin and generator version together. Select the host system's check
+  on other architectures. The shells use the npm tarball pinned in
+  `utils/prettier.nix` so weekly Nixpkgs updates keep the formatter stable.
+  When upgrading Prettier, update that version and integrity hash alongside
+  the npm dependency and generator version. Prettier is required for offline TypeScript generation,
   not for documentation rendering. Prepare it before generation; generation
   never installs tools. Do not format ERB templates directly.
 - Ruby server tests: from `servers/ruby`, run `bundle exec rspec` or `bundle exec rake spec`.

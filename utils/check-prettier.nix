@@ -1,4 +1,5 @@
 { pkgs
+, prettier
 , packageJson ? ../clients/js/package.json
 , formatter ? ../clients/typescript/lib/haveapi/typescript_client/formatter.rb
 }:
@@ -11,10 +12,10 @@ in
 assert pkgs.lib.assertMsg
   (builtins.isString version && builtins.match "[0-9]+\\.[0-9]+\\.[0-9]+" version != null)
   "Prettier parity requires an exact npm version (X.Y.Z)";
-assert pkgs.lib.assertMsg (version == pkgs.prettier.version)
-  "npm Prettier ${version} differs from Nix Prettier ${pkgs.prettier.version}";
+assert pkgs.lib.assertMsg (version == prettier.version)
+  "npm Prettier ${version} differs from Nix Prettier ${prettier.version}";
 pkgs.runCommand "prettier-parity" { } ''
-  actual="$(${pkgs.prettier}/bin/prettier --version)"
+  actual="$(${prettier}/bin/prettier --version)"
   generator="$(${pkgs.ruby}/bin/ruby -e '
     module HaveAPI; module TypeScriptClient; end; end
     require ARGV.fetch(0)

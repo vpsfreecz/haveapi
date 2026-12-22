@@ -42,6 +42,11 @@ describe HaveAPI::RustClient::Documentation do
     end
   end
 
+  it 'keeps a blank line for an empty blocking context comment' do
+    allow(context).to receive(:example_comment).and_return('')
+    expect(render(:blocking, :init).fetch(:code)).to include("// cargo add serde_json\n\nuse ")
+  end
+
   it 'resolves Rust limitation prose from the request context without mutating the frozen adapter' do
     adapter.freeze
     localized = localized_comment_context(context, :cs)

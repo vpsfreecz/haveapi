@@ -62,6 +62,23 @@ describe HaveAPI::ClientExample::Context do
     expect(context).to be_frozen
   end
 
+  it 'isolates repeated static comments by locale and fallback without retaining mutable inputs' do
+    key = +'reuse_token'
+    fallback = +'Fallback'
+    comment = context.example_comment(key, default: fallback)
+    comment.replace('changed')
+    expect(context.with(detail: :thorough).example_comment(key, default: fallback)).to eq('Reuse an existing token')
+    expect(context.with(locale: :cs).example_comment(key, default: fallback)).to eq('Použití existujícího tokenu')
+
+    key.replace('missing_comment')
+    expect(context.example_comment(key, default: fallback)).to eq('Fallback')
+    fallback.replace('Other')
+    expect(context.example_comment(key, default: fallback)).to eq('Other')
+    %w[first second].each do |value|
+      expect(context.example_comment(key, default: '%{value}', value:)).to eq(value)
+    end
+  end
+
   describe '#with' do
     let(:fields) do
       {

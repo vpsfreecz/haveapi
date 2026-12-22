@@ -89,6 +89,8 @@ RSpec.describe HaveAPI::RustClient::IR do
 
   it 'escapes source strings and Rust reserved identifiers' do
     expect(HaveAPI::RustClient::Naming.snake('type')).to eq('type_')
+    expect(HaveAPI::RustClient::Naming.literal('https://example.test/')).to eq('"https://example.test/"')
+    expect(HaveAPI::RustClient::Naming.literal("ž\t\r\u007f")).to eq('"ž\t\r\u{7f}"')
     expect(HaveAPI::RustClient::Naming.literal("\";panic!();\\\n\u0001")).to eq('"\";panic!();\\\\\n\u{1}"')
   end
 end

@@ -24,6 +24,7 @@ module HaveAPI
         @profile = normalize(:profile, profile)
         @detail = normalize(:detail, detail)
         @locale = normalize(:locale, locale)
+        @static_comments = {}
         freeze
       end
 
@@ -51,7 +52,13 @@ module HaveAPI
       end
 
       def example_comment(key, default:, **values)
-        documentation_message("comments.#{key}", default:, **values)
+        return documentation_message("comments.#{key}", default:, **values) unless values.empty? && key.is_a?(String) && default.is_a?(String)
+
+        # Derived contexts share a single request. Keep translated prose local
+        # to it and never cache caller-supplied interpolation values.
+        cache_key = [locale, -key, -default]
+        message = @static_comments[cache_key] ||= documentation_message("comments.#{key}", default:).dup.freeze
+        message.dup
       end
 
       private

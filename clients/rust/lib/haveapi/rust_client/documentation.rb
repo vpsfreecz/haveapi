@@ -122,6 +122,9 @@ module HaveAPI::RustClient
     end
 
     def comment_lines(text, prefix)
+      return '' if text.empty?
+      return "#{prefix}#{text}" unless text.match?(/[\r\n]/)
+
       text.gsub(/\r\n?/, "\n").split("\n", -1).map { |line| "#{prefix}#{line}" }.join("\n")
     end
 
@@ -171,7 +174,9 @@ module HaveAPI::RustClient
       lines << '#[tokio::main]' if mode == :async
       lines << "#{'async ' if mode == :async}fn main() -> Result<(), Box<dyn std::error::Error>> {"
       construction = "#{["Client::builder(#{literal(context.base_url)})", *credentials].join("\n    ")}\n    .build()"
-      lines.concat(result_lines(context, 'api', construction, 'Client configuration failed').flat_map { |line| line.lines(chomp: true).map { |part| "    #{part}" } })
+      result_lines(context, 'api', construction, 'Client configuration failed').each do |line|
+        lines << "    #{line.gsub("\n", "\n    ")}"
+      end
       lines.concat((body.empty? ? ['let _ = &api;'] : body).map { |line| line.empty? ? '' : "    #{line}" })
       lines.push('    Ok(())', '}', '').join("\n")
     end

@@ -14,7 +14,10 @@ module HaveAPI::RustClient
     end
 
     def self.literal(value)
-      escaped = value.to_s.codepoints.map do |char|
+      text = value.to_s
+      return %("#{text}") if text.ascii_only? && !text.match?(/["\\\x00-\x1f\x7f]/)
+
+      escaped = text.codepoints.map do |char|
         case char
         when 34 then '\"'
         when 92 then '\\\\'
